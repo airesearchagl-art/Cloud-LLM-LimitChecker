@@ -232,6 +232,7 @@ def test_all_providers_failing_never_leak_any_body_text():
         "githubActionsBilling": _fail(),
         "claudeAuto": _fail(),
         "claudeManual": _fail(),
+        "claudeDuetCredit": _fail(),
         "codexRateLimits": _fail(),
         "codexUsage": _fail(),
     }

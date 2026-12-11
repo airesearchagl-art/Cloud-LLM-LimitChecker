@@ -1206,7 +1206,7 @@ def test_view_sections_and_nav_buttons_match_the_information_architecture() -> N
     counts: dict[str, int] = {}
     for view in re.findall(r'data-view="([a-z]+)"', INDEX_HTML_TEXT):
         counts[view] = counts.get(view, 0) + 1
-    assert counts == {"overview": 1, "limits": 7, "diagnostics": 5, "history": 1, "analyze": 1}
+    assert counts == {"overview": 1, "limits": 8, "diagnostics": 5, "history": 1, "analyze": 1}
     assert re.findall(r'<button id="(nav[A-Za-z]+)"', INDEX_HTML_TEXT) == [
         "navOverview",
         "navLimits",
@@ -1336,6 +1336,8 @@ def test_live_regions_are_only_where_a_short_notice_appears() -> None:
     概要/上限ビューとClaude Desktop入力欄のlive regionはこのPhase以前からある。
     このPhaseで増やしてよいのは #analysisPackStatus の1つだけなので、属性の順序や
     位置が変わっても検出できるよう、aria-liveを持つタグを全部数えて固定する。
+    後から足したClaude Duetクレジット入力欄の #claudeDuetCreditResult も、
+    Claude Desktop入力欄と同じく保存時の短い通知だけを出す場所なので数に含める。
     """
     live_tags = re.findall(r"<[a-z]+\b[^>]*\saria-live=\"[^\"]*\"[^>]*>", INDEX_HTML_TEXT)
     live_ids = [re.search(r'\sid="([^"]+)"', tag).group(1) for tag in live_tags]
@@ -1343,6 +1345,7 @@ def test_live_regions_are_only_where_a_short_notice_appears() -> None:
         "overviewView",
         "limitsAllowanceView",
         "claudeDesktopCloudUsageResult",
+        "claudeDuetCreditResult",
         "analysisPackStatus",
     ]
     assert 'id="analysisPackStatus" class="muted" aria-live="polite"' in INDEX_HTML_TEXT

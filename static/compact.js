@@ -6,6 +6,7 @@ const state = {
   githubGraphqlDiagnostics: null,
   claudeCodeUsage: null,
   claudeDesktopCloudUsage: null,
+  claudeDuetCredit: null,
   codexRateLimits: null,
   codexUsage: null,
 };
@@ -34,6 +35,7 @@ const COMPACT_PROVIDER_ERROR_MESSAGES = {
   github: "GitHub API Rate Limitの取得に失敗しました",
   githubActionsBilling: "GitHub Actions情報の取得に失敗しました",
   claudeCodeUsage: "Claude Code Usageの取得に失敗しました",
+  claudeDuetCredit: "Claude Duet クレジットの取得に失敗しました",
   codexUsage: "Codex Usageの取得に失敗しました",
   githubGraphqlDiagnostics: "GraphQL消費診断の取得に失敗しました",
 };
@@ -703,6 +705,49 @@ function claudeCodeSectionHtml(data) {
     </div>
     <div class="compact-stale-notice">最終観測: ${fmtDateOrUnknown(data.observed_at)}</div>
   `;
+}
+
+// DOMに触れない純粋関数: USDの金額を小数2桁で表す。
+function fmtUsdAmount(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "未取得";
+  return `${Number(value).toLocaleString("ja-JP", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
+}
+
+// DOMに触れない純粋関数: "YYYY-MM-DD"の暦日を"YYYY/MM/DD"で表す。new Date()を通すと
+// UTC深夜として解釈され、タイムゾーンによって前日に見えるため、文字列のまま並べ替えるだけにする。
+function fmtCalendarDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "不明";
+  return value.replaceAll("-", "/");
+}
+
+// DOMに触れない純粋関数: Claude Duetクレジット(手動入力)のカードHTML。
+// 5時間枠・7日枠のカード(claudeCodeSectionHtml)とは別の入れ物に描画し、レイアウト
+// カスタマイズの対象(CARD_META_BY_SECTION)にも加えない — 既存の2枠の表示と並び順を変えないため。
+// stale(最終入力から7日超)とexpired(有効期限切れ)はサーバー(GET /api/claude-duet-credit)が
+// 判定した値をそのまま使い、ここで独自の閾値判定はしない。
+function claudeDuetCreditCardHtml(data) {
+  if (!data || !data.available) {
+    const message = data && data.status === "invalid_cache" ? "取得不可" : "未入力";
+    return `<div class="compact-card compact-empty compact-provider-claude">Claude Duet クレジット: ${message}</div>`;
+  }
+  const expiresText = `${fmtCalendarDate(data.expires_on)}${data.expired ? "（有効期限切れ）" : ""}`;
+  const staleText = data.stale ? " (古い可能性があります)" : "";
+  return `
+    <div class="compact-github-grid-inner">
+      <article class="compact-card compact-provider-claude">
+        <div class="compact-card-head"><span class="compact-service-name">Claude Duet クレジット</span><span class="compact-source-badge">手動確認値</span></div>
+        <div class="compact-card-body">
+          <div class="compact-card-left">
+            <div class="compact-percent-row">
+              <span class="compact-percent-label">今週の使用額</span>
+              <span class="compact-percent-value compact-percent-value-sm">${escapeHtml(fmtUsdAmount(data.used_amount))}</span>
+            </div>
+            <div class="compact-usage-line">有効期限: ${escapeHtml(expiresText)}</div>
+            <div class="compact-usage-line">最終入力: ${escapeHtml(fmtDateOrUnknown(data.observed_at))}${staleText}</div>
+          </div>
+        </div>
+      </article>
+    </div>`;
 }
 
 // DOMに触れない純粋関数: Codex Usageキャッシュ(自動取得 or 手動入力)1枠分(5時間 or 週次)のカードHTMLを組み立てる。
@@ -1467,6 +1512,14 @@ function buildCompactRenderPlan(results) {
       const resolved = resolveClaudeCodeUsageDisplay(results.claudeAuto.data, results.claudeManual.data);
       return claudeCodeSectionHtml(resolved);
     }),
+    // Duetクレジットは5時間枠・7日枠とは独立したendpointなので、取得失敗も別々に扱う
+    // (どちらかの失敗がもう一方の表示を巻き込まない)。resultsにこのkey自体が無い旧来の
+    // 呼び出しでは何も描画しない(未入力とも取得失敗とも主張しない)。
+    claudeDuetCreditCards: _compactSafeProviderHtml("claudeDuetCredit", () => {
+      const duetResult = results.claudeDuetCredit;
+      if (!duetResult) return "";
+      return duetResult.ok ? claudeDuetCreditCardHtml(duetResult.data) : compactProviderErrorHtml("claudeDuetCredit");
+    }),
     codexUsageCards: _compactSafeProviderHtml("codexUsage", () =>
       results.codexRateLimits.ok && results.codexUsage.ok
         ? codexUsageSectionHtml(results.codexRateLimits.data, results.codexUsage.data)
@@ -1476,8 +1529,8 @@ function buildCompactRenderPlan(results) {
 }
 
 // GETのみ: /api/dashboard・/api/github-rate-limit・/api/github-actions-billing・
-// /api/claude-code-usage・/api/claude-code-usage/manual・/api/codex-rate-limits・
-// /api/codex-usage はいずれも保存済みの値を返すだけで、gh api rate_limit/gh api userや
+// /api/claude-code-usage・/api/claude-code-usage/manual・/api/claude-duet-credit・
+// /api/codex-rate-limits・/api/codex-usage はいずれも保存済みの値を返すだけで、gh api rate_limit/gh api userや
 // Claude Code/Codex App Serverの起動などの外部コマンド/APIをここから直接実行することはない
 // (更新系リクエストはここから一切送信しない)。
 //
@@ -1492,6 +1545,7 @@ async function loadCompact() {
     githubGraphqlDiagnostics,
     claudeAuto,
     claudeManual,
+    claudeDuetCredit,
     codexRateLimits,
     codexUsage,
   ] = await Promise.all([
@@ -1503,6 +1557,7 @@ async function loadCompact() {
     fetchJsonSafe("/api/github-graphql-diagnostics"),
     fetchJsonSafe("/api/claude-code-usage"),
     fetchJsonSafe("/api/claude-code-usage/manual"),
+    fetchJsonSafe("/api/claude-duet-credit"),
     fetchJsonSafe("/api/codex-rate-limits"),
     fetchJsonSafe("/api/codex-usage"),
   ]);
@@ -1513,6 +1568,7 @@ async function loadCompact() {
   if (githubGraphqlDiagnostics.ok) state.githubGraphqlDiagnostics = githubGraphqlDiagnostics.data;
   if (claudeAuto.ok) state.claudeCodeUsage = claudeAuto.data;
   if (claudeManual.ok) state.claudeDesktopCloudUsage = claudeManual.data;
+  if (claudeDuetCredit.ok) state.claudeDuetCredit = claudeDuetCredit.data;
   if (codexRateLimits.ok) state.codexRateLimits = codexRateLimits.data;
   if (codexUsage.ok) state.codexUsage = codexUsage.data;
 
@@ -1523,6 +1579,7 @@ async function loadCompact() {
     githubGraphqlDiagnostics,
     claudeAuto,
     claudeManual,
+    claudeDuetCredit,
     codexRateLimits,
     codexUsage,
   });
@@ -1530,6 +1587,7 @@ async function loadCompact() {
   document.querySelector("#githubCards").innerHTML = plan.githubCards;
   document.querySelector("#githubActionsCards").innerHTML = plan.githubActionsCards;
   document.querySelector("#claudeCodeUsageCards").innerHTML = plan.claudeCodeUsageCards;
+  document.querySelector("#claudeDuetCreditCards").innerHTML = plan.claudeDuetCreditCards;
   document.querySelector("#codexUsageCards").innerHTML = plan.codexUsageCards;
 
   renderLastRendered();
@@ -1601,6 +1659,9 @@ if (typeof module !== "undefined") {
     claudeUsageWindowHtml,
     resolveClaudeCodeUsageDisplay,
     claudeCodeSectionHtml,
+    fmtUsdAmount,
+    fmtCalendarDate,
+    claudeDuetCreditCardHtml,
     codexUsageWindowHtml,
     resolveCodexDisplay,
     codexPeriodicRefreshNoticeHtml,

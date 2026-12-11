@@ -7,6 +7,9 @@ const state = {
   codexUsage: null,
   codexRateLimits: null,
   claudeDesktopCloudUsage: null,
+  // Claude Duetクレジット(手動入力)。上限ビューのパネル表示専用で、診断サマリーと
+  // 分析用データ(Analysis Pack)には含めない。
+  claudeDuetCredit: null,
   githubGraphqlDiagnostics: null,
   // 診断サマリーと分析用データ(Analysis Pack)は、すでに取得済みのレスポンスだけを
   // 読む。そのため各render関数が受け取ったデータをここへ保持しておき、生成時に
@@ -62,6 +65,54 @@ function parseDatetimeLocalToIsoOrNull(value) {
 function confirmClaudeDesktopCloudUsageSave() {
   if (typeof window === "undefined" || typeof window.confirm !== "function") return true;
   return window.confirm("Claude Desktop Cloud 使用率を保存します。よろしいですか？");
+}
+
+const CLAUDE_DUET_CREDIT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+// DOMに触れない純粋関数: Claude Duetクレジット入力フォームの値(FormDataをObject化したもの)から
+// PUT /api/claude-duet-credit へ送るpayloadを組み立てる。送ってよい項目(used_amount・currency・
+// expires_on・note)だけを詰め、値を推測して補うことはしない。不正な入力は{ok:false, message}を返す。
+function buildClaudeDuetCreditPayload(data) {
+  const usedAmountText = String(data?.used_amount ?? "").trim();
+  const expiresOn = String(data?.expires_on ?? "").trim();
+  const note = String(data?.note ?? "").trim();
+  if (usedAmountText === "" || expiresOn === "") {
+    return { ok: false, message: "今週の使用額と有効期限を入力してください。" };
+  }
+  const usedAmount = Number(usedAmountText);
+  if (!Number.isFinite(usedAmount) || usedAmount < 0) {
+    return { ok: false, message: "今週の使用額は0以上の数値で入力してください。" };
+  }
+  if (!CLAUDE_DUET_CREDIT_DATE_PATTERN.test(expiresOn)) {
+    return { ok: false, message: "有効期限の形式が正しくありません。" };
+  }
+  // "2026-02-30"のような存在しない日付は、Dateが翌月へ繰り越すため年月日が一致しない。
+  const [year, month, day] = expiresOn.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) {
+    return { ok: false, message: "有効期限の形式が正しくありません。" };
+  }
+  const payload = { used_amount: usedAmount, currency: "USD", expires_on: expiresOn };
+  if (note !== "") payload.note = note;
+  return { ok: true, payload };
+}
+
+// 保存前に入力値を見せて確認する。ブラウザ標準confirmを関数越しにし、テストから差し替え可能にする。
+function confirmClaudeDuetCreditSave(payload) {
+  if (typeof window === "undefined" || typeof window.confirm !== "function") return true;
+  return window.confirm(
+    `Claude Duet クレジットを保存します。\n今週の使用額: ${payload.used_amount} USD\n有効期限: ${payload.expires_on}\nよろしいですか？`
+  );
+}
+
+// DOMに触れない純粋関数: パネル見出し横の「最終入力」表示文言。
+function claudeDuetCreditStatusText(data) {
+  if (!data || !data.available) {
+    return data && data.status === "invalid_cache" ? "最終入力: 保存済みの値を読み込めません" : "最終入力: 未入力";
+  }
+  const staleSuffix = data.stale ? "（古い可能性があります）" : "";
+  const expiredSuffix = data.expired ? "（有効期限切れ）" : "";
+  return `最終入力: ${fmtDate(data.observed_at)}${staleSuffix}${expiredSuffix}`;
 }
 
 function escapeHtml(value) {
@@ -1959,6 +2010,7 @@ async function loadAll() {
     githubActionsBilling,
     githubGraphqlDiagnostics,
     claudeDesktopCloudUsage,
+    claudeDuetCredit,
     codexUsage,
     codexRateLimits,
     usageAllowances,
@@ -1978,6 +2030,8 @@ async function loadAll() {
     // 呼ばない(明示的なボタン操作でのみ呼ぶ)。
     api("/api/github-graphql-diagnostics"),
     api("/api/claude-code-usage/manual"),
+    // 保存済みの手動入力値を読むだけのGET(外部への取得は行わない)。
+    api("/api/claude-duet-credit"),
     api("/api/codex-usage"),
     api("/api/codex-rate-limits"),
     // 他のPromise.all要素とは異なりapi()(throwする)ではなくfetchAllowancesSafe()
@@ -1999,6 +2053,7 @@ async function loadAll() {
   renderGithubActionsBilling(githubActionsBilling);
   renderGithubGraphqlDiagnostics(githubGraphqlDiagnostics);
   renderClaudeDesktopCloudUsage(claudeDesktopCloudUsage);
+  renderClaudeDuetCredit(claudeDuetCredit);
   renderCodexUsage(codexUsage);
   renderCodexRateLimits(codexRateLimits);
   renderOverviewView(usageAllowances);
@@ -2158,6 +2213,17 @@ function renderClaudeDesktopCloudUsage(data) {
     document.querySelector("#claudeDesktopCloudSevenDayRemaining").value = sevenDay.remaining_percentage;
     document.querySelector("#claudeDesktopCloudSevenDayResetsAt").value = toDatetimeLocalValue(sevenDay.resets_at);
   }
+}
+
+// Claude Duetクレジットは手動入力のみ: ユーザーが入力して保存した値だけを表示し、
+// どこかから取得・推測した値は扱わない(docs/claude-duet-credit-manual.md)。
+function renderClaudeDuetCredit(data) {
+  state.claudeDuetCredit = data;
+  document.querySelector("#claudeDuetCreditLastConfirmed").textContent = claudeDuetCreditStatusText(data);
+  if (!data || !data.available) return;
+  document.querySelector("#claudeDuetCreditUsedAmount").value = data.used_amount;
+  document.querySelector("#claudeDuetCreditExpiresOn").value = data.expires_on;
+  document.querySelector("#claudeDuetCreditNote").value = data.note || "";
 }
 
 // Codex usage is manual-only: this only reflects the last value the user typed
@@ -2750,6 +2816,33 @@ function initApp() {
     }
   });
 
+  document.querySelector("#claudeDuetCreditForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const resultEl = document.querySelector("#claudeDuetCreditResult");
+    resultEl.innerHTML = "";
+
+    const built = buildClaudeDuetCreditPayload(Object.fromEntries(new FormData(event.target)));
+    if (!built.ok) {
+      resultEl.innerHTML = `<div class="codex-usage-error">${escapeHtml(built.message)}</div>`;
+      return;
+    }
+
+    if (!confirmClaudeDuetCreditSave(built.payload)) return;
+
+    const submitButton = document.querySelector("#claudeDuetCreditSubmit");
+    submitButton.disabled = true;
+    try {
+      const snapshot = await api("/api/claude-duet-credit", { method: "PUT", body: JSON.stringify(built.payload) });
+      renderClaudeDuetCredit(snapshot);
+      resultEl.innerHTML = `<div class="codex-usage-success">保存しました。</div>`;
+    } catch (error) {
+      // 応答本文はそのまま出さず、固定文言だけを表示する。
+      resultEl.innerHTML = `<div class="codex-usage-error">保存できませんでした。入力内容を確認してください。</div>`;
+    } finally {
+      submitButton.disabled = false;
+    }
+  });
+
   document.querySelector("#collectorForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.target));
@@ -3100,6 +3193,9 @@ if (typeof module !== "undefined") {
     codexRateLimitsErrorDisplay,
     confirmClaudeDesktopCloudUsageSave,
     parseDatetimeLocalToIsoOrNull,
+    buildClaudeDuetCreditPayload,
+    confirmClaudeDuetCreditSave,
+    claudeDuetCreditStatusText,
     fetchAllowancesSafe,
     usageAllowanceSourceKindLabel,
     usageAllowanceSourceBadgeHtml,

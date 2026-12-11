@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app import claude_duet_credit_cache
+
 
 class ServiceCreate(BaseModel):
     name: str
@@ -207,6 +209,63 @@ class ClaudeDesktopCloudUsageInput(BaseModel):
         if self.five_hour is None or self.seven_day is None:
             raise ValueError("both five_hour and seven_day are required")
         return self
+
+
+class ClaudeDuetCreditSnapshot(BaseModel):
+    available: bool
+    stale: bool
+    expired: bool
+    status: str
+    observed_at: str | None
+    source: str | None
+    used_amount: float | None
+    currency: str | None
+    expires_on: str | None
+    note: str | None
+    error_message: str | None
+
+
+class ClaudeDuetCreditInput(BaseModel):
+    # extra="forbid" rejects any field outside this allowlist (e.g. `source`,
+    # `observed_at`, or an arbitrary field like `token`) instead of silently
+    # ignoring it: `schema_version`, `source` and `observed_at` are always set
+    # by the server, never taken from client input.
+    model_config = ConfigDict(extra="forbid")
+
+    used_amount: float
+    currency: Literal["USD"] = "USD"
+    expires_on: str
+    note: str | None = None
+
+    @field_validator("used_amount", mode="before")
+    @classmethod
+    def reject_non_numeric_used_amount(cls, value: object) -> object:
+        # Stricter than Pydantic's lax float coercion, which would accept "12.5".
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("used_amount must be an int or float (not bool, str, null, list, or dict)")
+        return value
+
+    @field_validator("used_amount")
+    @classmethod
+    def validate_used_amount(cls, value: float) -> float:
+        if not math.isfinite(value) or value < 0:
+            raise ValueError("used_amount must be a finite number of 0 or more")
+        return value
+
+    @field_validator("expires_on")
+    @classmethod
+    def validate_expires_on(cls, value: str) -> str:
+        if claude_duet_credit_cache.parse_expires_on(value) is None:
+            raise ValueError("expires_on must be a YYYY-MM-DD date")
+        return value
+
+    @field_validator("note")
+    @classmethod
+    def validate_note(cls, value: str | None) -> str | None:
+        try:
+            return claude_duet_credit_cache.validate_note(value)
+        except claude_duet_credit_cache.CacheValidationError as exc:
+            raise ValueError("note must be a single line of 200 characters or fewer") from exc
 
 
 class CodexUsageWindow(BaseModel):

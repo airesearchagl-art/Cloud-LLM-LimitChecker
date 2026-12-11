@@ -124,9 +124,10 @@ def test_index_html_existing_panel_ids_still_present():
 def test_index_html_data_view_mapping_counts_match_spec():
     html = INDEX_HTML.read_text(encoding="utf-8")
     # limits: toolbar, #cards section, claudeDesktopCloudUsagePanel section,
-    # codexRateLimitsPanel section, codexUsagePanel section, the
-    # serviceForm/limitForm/usageForm grid, plus the new limitsAllowanceView.
-    assert html.count('data-view="limits"') == 7
+    # claudeDuetCreditPanel section, codexRateLimitsPanel section,
+    # codexUsagePanel section, the serviceForm/limitForm/usageForm grid, plus
+    # the new limitsAllowanceView.
+    assert html.count('data-view="limits"') == 8
     # diagnostics: diagnosticsSummarySection, githubRateLimitPanel,
     # githubActionsBillingPanel, githubGraphqlDiagnosticsPanel, and the
     # collectorForm/collectorRuns grid. The summary section was added by the
