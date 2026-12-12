@@ -225,6 +225,8 @@ Anthropic側でもspend limit / usage limitを設定してください。ただ�
 
 Claude Codeの5時間枠・7日枠rate limit(CLI自動取得およびClaude Desktop Cloud手動fallback)は、Anthropic公式ドキュメント上もこのUsage & Cost Admin APIとは別系統(Claude.aiサブスクリプションのセッション制限)であることを確認済みで、混同していません。詳細は [docs/claude-code-usage-bridge.md](docs/claude-code-usage-bridge.md) を参照してください。
 
+Claude Duet クレジット(今週の使用額と有効期限)は公式の取得手段がないため、確認した値を手で入力して表示します(自動取得・推測はしません)。5時間枠・7日枠とは別に保存します。詳細は [docs/claude-duet-credit-manual.md](docs/claude-duet-credit-manual.md) を参照してください。
+
 ### Collector normalized records and save policy
 
 OpenAI / Gemini / Claude Collectorの戻り値は共通の `CollectorNormalizedRecord` 形式に揃えます。

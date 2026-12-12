@@ -21,6 +21,7 @@ from app import crud, models, schemas
 from app.calculations import alert_items, limit_to_dashboard
 from app.claude_code_usage_cache import load_snapshot as load_claude_code_usage_snapshot
 from app import claude_desktop_cloud_usage_cache
+from app import claude_duet_credit_cache
 from app import codex_usage_cache
 from app import codex_rate_limits_cache
 from app.codex_rate_limits_adapter import fetch_codex_rate_limits
@@ -243,14 +244,14 @@ def _current_utc_time() -> datetime:
     return datetime.now(timezone.utc)
 
 
-# Codex/Claude Desktop Cloud usage input is user-typed (never a stored secret),
+# Codex/Claude Desktop Cloud usage and Claude Duet credit input is user-typed (never a stored secret),
 # but a mistyped value pasted into the wrong field could still be something
 # sensitive-looking. FastAPI/Pydantic's default 422 body echoes the raw
 # offending value back in each error's `input` (and sometimes `ctx`) —
 # harmless for every other endpoint in this app, but specifically avoided
 # here per these endpoints' own "never echo raw input" contract. Every other
 # route keeps the default behavior unchanged.
-_SANITIZED_VALIDATION_ERROR_PATHS = {"/api/codex-usage", "/api/claude-code-usage/manual"}
+_SANITIZED_VALIDATION_ERROR_PATHS = {"/api/codex-usage", "/api/claude-code-usage/manual", "/api/claude-duet-credit"}
 
 
 @app.exception_handler(RequestValidationError)
@@ -907,6 +908,38 @@ def put_claude_desktop_cloud_usage(payload: schemas.ClaudeDesktopCloudUsageInput
         raise HTTPException(status_code=400, detail="invalid Claude Desktop Cloud usage input") from exc
     claude_desktop_cloud_usage_cache.write_cache_atomic(validated, claude_desktop_cloud_usage_cache.resolve_cache_path())
     return claude_desktop_cloud_usage_cache.load_snapshot(now=now)
+
+
+@app.get("/api/claude-duet-credit", response_model=schemas.ClaudeDuetCreditSnapshot)
+def get_claude_duet_credit() -> dict:
+    """Read-only load of the manually entered Claude Duet credit.
+
+    Never runs anything, never calls out. There is no official way to fetch
+    this value, so it only ever reflects what the user typed in — see
+    docs/claude-duet-credit-manual.md. Independent of /api/claude-code-usage*.
+    """
+    return claude_duet_credit_cache.load_snapshot(now=_current_utc_time())
+
+
+@app.put("/api/claude-duet-credit", response_model=schemas.ClaudeDuetCreditSnapshot)
+def put_claude_duet_credit(payload: schemas.ClaudeDuetCreditInput) -> dict:
+    """Save a manually entered Claude Duet credit. `observed_at` is always the server's save time."""
+    now = _current_utc_time()
+    record = {
+        "schema_version": claude_duet_credit_cache.SCHEMA_VERSION,
+        "source": claude_duet_credit_cache.SOURCE_NAME,
+        "observed_at": now.isoformat(),
+        "used_amount": payload.used_amount,
+        "currency": payload.currency,
+        "expires_on": payload.expires_on,
+        "note": payload.note,
+    }
+    try:
+        validated = claude_duet_credit_cache.validate_cache_record(record, now=now)
+    except claude_duet_credit_cache.CacheValidationError as exc:
+        raise HTTPException(status_code=400, detail="invalid Claude Duet credit input") from exc
+    claude_duet_credit_cache.write_cache_atomic(validated, claude_duet_credit_cache.resolve_cache_path())
+    return claude_duet_credit_cache.load_snapshot(now=now)
 
 
 def _codex_window_input_to_record(window: schemas.CodexUsageWindowInput | None) -> dict | None:

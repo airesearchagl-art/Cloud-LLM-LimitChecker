@@ -211,6 +211,37 @@
       </section>
 
       <section data-view="limits">
+        <div class="panel" id="claudeDuetCreditPanel">
+          <div class="panel-heading">
+            <h2>Claude Duet クレジット（手動入力）</h2>
+            <span id="claudeDuetCreditLastConfirmed" class="muted">最終入力: -</span>
+          </div>
+          <p class="form-note">
+            Claude Duet クレジット（今週の使用額と有効期限）は公式の取得手段がないため、公式画面で確認した値をここに入力してください。自動取得ではありません。5時間枠・7日枠の表示とは別に保存し、混ぜて扱いません（詳細は docs/claude-duet-credit-manual.md）。
+          </p>
+          <form id="claudeDuetCreditForm" class="codex-usage-form">
+            <fieldset class="codex-usage-fieldset">
+              <legend>Duet クレジット</legend>
+              <label>
+                <span>今週の使用額（USD）</span>
+                <input id="claudeDuetCreditUsedAmount" name="used_amount" type="number" step="0.01" min="0" placeholder="例: 12.34" required />
+              </label>
+              <label>
+                <span>有効期限</span>
+                <input id="claudeDuetCreditExpiresOn" name="expires_on" type="date" required />
+              </label>
+              <label>
+                <span>メモ（任意）</span>
+                <input id="claudeDuetCreditNote" name="note" type="text" maxlength="200" />
+              </label>
+            </fieldset>
+            <button id="claudeDuetCreditSubmit" type="submit">Claude Duet クレジットを保存</button>
+            <div id="claudeDuetCreditResult" class="codex-usage-result-slot" aria-live="polite"></div>
+          </form>
+        </div>
+      </section>
+
+      <section data-view="limits">
         <div class="panel" id="codexRateLimitsPanel">
           <div class="panel-heading">
             <h2>Codex Usage（自動取得）</h2>
