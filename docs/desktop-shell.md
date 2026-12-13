@@ -18,7 +18,8 @@
 | `app/desktop/paths.py` | 実行ファイル／リソース／app-data／`.env`／DBのpath契約 |
 | `app/desktop/views.py` | 管理画面とコンパクト表示の切り替え（メニュー・URL・ウィンドウサイズ。GUI非依存） |
 | `app/desktop/tools.py` | 「ツール」メニュー。HybridGaugeの設定確認・起動中判定・UAC経由の起動（GUI非依存） |
-| `app/desktop/taskbar.py` | タスクバー用のAppUserModelID（アプリとショートカットの共通の値） |
+| `app/desktop/taskbar.py` | タスクバー用のAppUserModelID（アプリとショートカットの共通の値）と、ウィンドウからピン留めするときの名前・絵 |
+| `app/desktop/shell_properties.py` | AppUserModelプロパティの書き込み（ctypes。taskbar.pyとショートカット作成で共用） |
 | `assets/utilitydeck.ico` | exe・ウィンドウ・タスクバーのアイコン。元データは `assets/icon/` のSVG |
 | `scripts/windows_shortcut.py` | AppUserModelID付きショートカットの作成（build時のみ。bundleしない） |
 | `CloudLLMLimitChecker.spec` | PyInstaller（onedir）のbuild定義。最後に `UtilityDeck.lnk` も作る |
@@ -126,9 +127,10 @@ buildのたびに、exeと同じフォルダへ `UtilityDeck.lnk` を作りま�
 1. 古いピン「Cloud LLM Limit Checker」があれば、右クリック →「タスクバーからピン留めを外す」。
 2. `dist\CloudLLMLimitChecker` を開き、`UtilityDeck.lnk` を右クリック →「タスクバーにピン留めする」（見当たらなければ「その他のオプションを確認」の中）。
 
-- **ピン留めは `UtilityDeck.lnk` から行います。** exeや、ID導入前に作ったショートカットをピン留めすると、実行中のウィンドウが別のアイコンに分かれます。
+- **ピン留めは `UtilityDeck.lnk` から行います**（実行中のウィンドウからピン留めした場合も、同じ名前と絵になるよう設定しています）。exeや、ID導入前に作ったショートカットをピン留めすると、実行中のウィンドウが別のアイコンに分かれます。
 - ピン留めは1回だけで済みます。buildは出力フォルダを空にして作り直しますが、exeのパスは変わらず、Windowsはピンの控えを別の場所に持つため、次からも最新のexeが開きます。リポジトリのフォルダを移動した場合は、ピン留めし直してください。
-- アイコンを変えたあとピンの絵が古いままなら、ピンを外して `UtilityDeck.lnk` から付け直します。それでも変わらなければ、タスクマネージャーで「エクスプローラー」を再起動します。
+- **絵の場所は、exeではなく `_internal\assets\utilitydeck.ico` を明示しています。** エクスプローラーはexeの絵をパスごとに覚え、exeを作り直しても古い絵を出し続けることがあります。この状態では、ピンの付け直し・ショートカットへのexeの明示・変更の通知（`SHChangeNotify` / `SHUpdateImage`）では直りません。`UtilityDeck.lnk` は `IconLocation` に、ウィンドウは `RelaunchIconResource` に.icoを指定しているため、この記憶の影響を受けません。
+- exeやデスクトップの古いショートカットの絵が古いまま残る場合は、タスクマネージャーで「エクスプローラー」を再起動します。.icoの絵を差し替えたときも同じです。
 - ウィンドウとピンが1つにまとまるのは、両方が同じAppUserModelID（`CloudLLMLimitChecker.UtilityDeck`）を持つためです。アプリは起動直後に自分のプロセスへ、buildは `UtilityDeck.lnk` へ、同じ定数を設定します。この値を変えると、既存のピンは分かれます。
 
 ## データベース

@@ -28,7 +28,7 @@ import threading
 import traceback
 from pathlib import Path
 
-from app.desktop import paths
+from app.desktop import paths, taskbar
 from app.desktop.lifecycle import (
     BackendOwnership,
     DesktopStartupError,
@@ -39,7 +39,6 @@ from app.desktop.lifecycle import (
     resolve_port,
     shutdown_backend,
 )
-from app.desktop.taskbar import set_app_user_model_id
 from app.desktop.tools import HybridGaugeLauncher, Notice
 from app.desktop.views import ViewSwitcher
 
@@ -149,6 +148,7 @@ def open_window(url: str, *, handle: ServerHandle | None, webview_module=None) -
         menu=[*views.menu(webview_module.menu), *tools.menu(webview_module.menu)],
     )
     views.attach(window)
+    taskbar.attach(window, WINDOW_TITLE)
 
     stop_watchdog = threading.Event()
     if handle is not None:
@@ -184,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     del argv  # no command line surface yet
 
     log_path = ensure_std_streams()
-    set_app_user_model_id()
+    taskbar.set_app_user_model_id()
 
     ownership: BackendOwnership | None = None
     handle: ServerHandle | None = None
