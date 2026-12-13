@@ -71,6 +71,14 @@ def resource_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent
 
 
+def window_icon_path() -> Path:
+    """The multi-size icon for the window and taskbar button.
+
+    Kept outside `static/` so the browser version neither serves nor shows it.
+    """
+    return resource_dir() / "assets" / "utilitydeck.ico"
+
+
 def ensure_app_data_dir(env: Mapping[str, str] | None = None, *, mkdir=None) -> Path:
     """Create the per-user app-data directory, or fail fast with sanitized text.
 

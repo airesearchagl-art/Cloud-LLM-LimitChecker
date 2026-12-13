@@ -18,7 +18,10 @@
 | `app/desktop/paths.py` | 実行ファイル／リソース／app-data／`.env`／DBのpath契約 |
 | `app/desktop/views.py` | 管理画面とコンパクト表示の切り替え（メニュー・URL・ウィンドウサイズ。GUI非依存） |
 | `app/desktop/tools.py` | 「ツール」メニュー。HybridGaugeの設定確認・起動中判定・UAC経由の起動（GUI非依存） |
-| `CloudLLMLimitChecker.spec` | PyInstaller（onedir）のbuild定義 |
+| `app/desktop/taskbar.py` | タスクバー用のAppUserModelID（アプリとショートカットの共通の値） |
+| `assets/utilitydeck.ico` | exe・ウィンドウ・タスクバーのアイコン。元データは `assets/icon/` のSVG |
+| `scripts/windows_shortcut.py` | AppUserModelID付きショートカットの作成（build時のみ。bundleしない） |
+| `CloudLLMLimitChecker.spec` | PyInstaller（onedir）のbuild定義。最後に `UtilityDeck.lnk` も作る |
 
 `app/desktop/` はFastAPIアプリから一切importされません。`webview` のimportはウィンドウを開く関数の内部だけで行うため、GUI未導入の環境でもbackendとテストは動きます。
 
@@ -112,6 +115,22 @@ HYBRID_GAUGE_EXE=C:\path\to\hybrid-gauge.exe
 - 確認画面やダイアログが出ている間の2回目のクリックは無視します。
 - ファン制御はHybridGauge側の機能です。このアプリには持ち込まず、HybridGaugeとの通信もしません。UtilityDeckを閉じてもHybridGaugeは動き続けます。
 
+## アイコンとタスクバー
+
+アイコンは `assets/utilitydeck.ico`（16・20・24・32・40・48・64・128・256px）です。`static/` の外に置いているため、ブラウザ版には出ません。元データは `assets/icon/a-*.svg` で、16・20・24pxは縮小でつぶれないよう専用に描いたもの、32px以上は `a-256.svg` から作っています。`b-*.svg` は採用しなかった案です（比較画像: `assets/icon/comparison.png`）。
+
+### ピン留め
+
+buildのたびに、exeと同じフォルダへ `UtilityDeck.lnk` を作ります。ピン留めはWindowsの仕様上、手で行います。
+
+1. 古いピン「Cloud LLM Limit Checker」があれば、右クリック →「タスクバーからピン留めを外す」。
+2. `dist\CloudLLMLimitChecker` を開き、`UtilityDeck.lnk` を右クリック →「タスクバーにピン留めする」（見当たらなければ「その他のオプションを確認」の中）。
+
+- **ピン留めは `UtilityDeck.lnk` から行います。** exeや、ID導入前に作ったショートカットをピン留めすると、実行中のウィンドウが別のアイコンに分かれます。
+- ピン留めは1回だけで済みます。buildは出力フォルダを空にして作り直しますが、exeのパスは変わらず、Windowsはピンの控えを別の場所に持つため、次からも最新のexeが開きます。リポジトリのフォルダを移動した場合は、ピン留めし直してください。
+- アイコンを変えたあとピンの絵が古いままなら、ピンを外して `UtilityDeck.lnk` から付け直します。それでも変わらなければ、タスクマネージャーで「エクスプローラー」を再起動します。
+- ウィンドウとピンが1つにまとまるのは、両方が同じAppUserModelID（`CloudLLMLimitChecker.UtilityDeck`）を持つためです。アプリは起動直後に自分のプロセスへ、buildは `UtilityDeck.lnk` へ、同じ定数を設定します。この値を変えると、既存のピンは分かれます。
+
 ## データベース
 
 自動migration・自動コピーは行いません。優先順位は次のとおりです。
@@ -142,10 +161,11 @@ packaged実行時のみ、launcherがworking directoryをbundle rootへ固定し
 
 - 形式は **onedir**（onefileは後回し）。
 - 定義は `CloudLLMLimitChecker.spec`（追跡対象）。
-- bundleするもの：アプリケーションコード（`app/` はPYZアーカイブ内のバイトコードとして格納され、`_internal/app/` というフォルダは生成されません）、`static/`、`config/`
+- bundleするもの：アプリケーションコード（`app/` はPYZアーカイブ内のバイトコードとして格納され、`_internal/app/` というフォルダは生成されません）、`static/`、`config/`、`assets/utilitydeck.ico`
 - bundleしないもの：`.env`、データベース、cacheファイル
-- 生成物のレイアウトは `CloudLLMLimitChecker.exe` ＋ `_internal/`（`_internal/static/`、`_internal/config/` を含む）です。`STATIC_DIR` は `app.main.__file__` から解決され、packaged時は `_internal/static` を指します。
+- 生成物のレイアウトは `CloudLLMLimitChecker.exe` ＋ `UtilityDeck.lnk` ＋ `_internal/`（`_internal/static/`、`_internal/config/`、`_internal/assets/` を含む）です。`STATIC_DIR` は `app.main.__file__` から解決され、packaged時は `_internal/static` を指します。
 - `build/` `dist/` はgitignore済みで、成果物はcommitしません。
+- buildの前にUtilityDeckを閉じてください。起動中はexeを置き換えられず、buildが失敗します。
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements-build.txt
@@ -171,7 +191,7 @@ packaged実行時のみ、launcherがworking directoryをbundle rootへ固定し
 
 ## テスト方針
 
-GUIはCIで起動しません。port検証・identity判定・readiness・ownership・shutdown・path契約・stdio/ログ・エラー通知・ウィンドウ生成（fake webview）・ツールの起動可否はすべて依存注入で検証しています（`tests/test_desktop_shell.py`、`tests/test_desktop_tools.py`）。実際のHybridGaugeとUACの確認画面は、テストでは起動しません。pywebview自体の動作と、packaged実レイアウト（`_internal/` 配下でのstatic解決、起動から終了までの一連の流れ）はCIでは検証せず、ローカルの手動smokeで担保します。
+GUIはCIで起動しません。port検証・identity判定・readiness・ownership・shutdown・path契約・stdio/ログ・エラー通知・ウィンドウ生成（fake webview）・ツールの起動可否はすべて依存注入で検証しています（`tests/test_desktop_shell.py`、`tests/test_desktop_tools.py`、`tests/test_desktop_taskbar.py`）。実際のHybridGaugeとUACの確認画面は、テストでは起動しません。pywebview自体の動作と、packaged実レイアウト（`_internal/` 配下でのstatic解決、起動から終了までの一連の流れ）はCIでは検証せず、ローカルの手動smokeで担保します。
 
 ## 既知の制約（MVP対象外）
 

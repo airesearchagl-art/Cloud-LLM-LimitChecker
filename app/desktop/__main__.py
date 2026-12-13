@@ -39,6 +39,7 @@ from app.desktop.lifecycle import (
     resolve_port,
     shutdown_backend,
 )
+from app.desktop.taskbar import set_app_user_model_id
 from app.desktop.tools import HybridGaugeLauncher, Notice
 from app.desktop.views import ViewSwitcher
 
@@ -169,8 +170,11 @@ def open_window(url: str, *, handle: ServerHandle | None, webview_module=None) -
         threading.Thread(target=watch_backend, name="cloud-llm-backend-watchdog", daemon=True).start()
 
     try:
-        # debug=False keeps devtools off in a packaged build.
-        webview_module.start(debug=False)
+        # debug=False keeps devtools off in a packaged build. The icon is
+        # passed explicitly because pywebview otherwise lifts a single 32px
+        # image out of the running exe and scales that for every size; a
+        # missing file falls back to exactly that.
+        webview_module.start(debug=False, icon=str(paths.window_icon_path()))
     finally:
         stop_watchdog.set()
 
@@ -180,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     del argv  # no command line surface yet
 
     log_path = ensure_std_streams()
+    set_app_user_model_id()
 
     ownership: BackendOwnership | None = None
     handle: ServerHandle | None = None

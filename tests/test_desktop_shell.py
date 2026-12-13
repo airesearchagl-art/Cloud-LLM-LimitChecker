@@ -958,7 +958,7 @@ def test_window_is_created_with_devtools_off_and_the_given_url():
     assert title == desktop_main.WINDOW_TITLE
     assert url == "http://127.0.0.1:8001/"
     assert kwargs["width"] and kwargs["height"]
-    assert fake.started_with == [{"debug": False}]
+    assert fake.started_with == [{"debug": False, "icon": str(desktop_main.paths.window_icon_path())}]
 
 
 def test_window_closes_itself_when_the_backend_dies_while_open(monkeypatch):

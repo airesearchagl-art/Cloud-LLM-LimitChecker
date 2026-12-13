@@ -4,20 +4,32 @@
 Tracked on purpose: the build must be reproducible from the repository, and
 what is - and is not - bundled is part of the security contract.
 
-Bundled: the application package, the static dashboard, and the seed config.
+Bundled: the application package, the static dashboard, the seed config, and
+the window icon.
 Never bundled: `.env`, any database file, any cache file. Those belong to the
 machine the app runs on, not to the artifact.
 
 onedir rather than onefile: the app serves `static/` and opens a SQLite file,
 and a plain folder keeps both predictable (no per-launch temporary
 extraction). onefile stays a later decision.
+
+Every build empties the output folder, so `UtilityDeck.lnk` -- the shortcut
+meant for pinning to the taskbar -- is written again as the last step.
 """
 
+import sys
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_submodules
+
+sys.path.insert(0, SPECPATH)
+from app.desktop.taskbar import APP_USER_MODEL_ID
+from scripts.windows_shortcut import create_shortcut
 
 datas = [
     ("static", "static"),
     ("config", "config"),
+    ("assets/utilitydeck.ico", "assets"),
 ]
 
 hiddenimports = [
@@ -56,6 +68,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon="assets/utilitydeck.ico",
 )
 
 coll = COLLECT(
@@ -67,3 +80,7 @@ coll = COLLECT(
     upx_exclude=[],
     name="CloudLLMLimitChecker",
 )
+
+if sys.platform == "win32":
+    output = Path(coll.name)
+    create_shortcut(output / "UtilityDeck.lnk", output / "CloudLLMLimitChecker.exe", APP_USER_MODEL_ID)
