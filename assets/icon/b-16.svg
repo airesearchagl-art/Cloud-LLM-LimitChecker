@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none">
+  <title>UtilityDeck</title>
+  <rect x="4" y="0" width="12" height="12" rx="3" fill="#FFB59E"/>
+  <rect x="2" y="2" width="12" height="12" rx="3" fill="#8E7CFF"/>
+  <rect x="0" y="4" width="12" height="12" rx="3" fill="#1D2150"/>
+  <path d="M3 6.5V10A3 3 0 0 0 9 10V6.5" stroke="#7B82D6" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round"/>
+  <path d="M3 6.5V10A3 3 0 0 0 8.3 11.93" stroke="#63F0D0" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round"/>
+</svg>
