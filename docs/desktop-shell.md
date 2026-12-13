@@ -1,6 +1,13 @@
-# Windows Desktop Shell（MVP）
+# UtilityDeck（Windows Desktop Shell・MVP）
 
-既存のFastAPI dashboardを、ブラウザではなくネイティブウィンドウで開くための薄いShellです。Shellが持つ責務は**ローカルbackendの生存管理**と**ウィンドウ表示**の2つだけで、API・cache・provider・永続化・診断は既存実装をそのまま再利用します。
+既存のFastAPI dashboardを、ブラウザではなくネイティブウィンドウで開くための薄いShellです。Shellが持つ責務は**ローカルbackendの生存管理**・**ウィンドウ表示**・**「ツール」メニューからHybridGaugeを開くこと**の3つだけで、API・cache・provider・永続化・診断は既存実装をそのまま再利用します。
+
+「UtilityDeck」は**表示名だけ**です。次の名前は、起動中のbackendの判定・既存データ・ショートカットが切れないよう、従来のまま変えていません。
+
+- `/api/desktop/identity` の値（`Cloud-LLM-LimitChecker`）
+- `%LOCALAPPDATA%\Cloud-LLM-LimitChecker`（cache・DB・ログ・`.env`）
+- リポジトリ名、`CloudLLMLimitChecker.exe`、`CloudLLMLimitChecker.spec`
+- ページ内の見出しとブラウザのタブ名（`static/` はブラウザ版と共用のため）
 
 ## 構成
 
@@ -10,6 +17,7 @@
 | `app/desktop/lifecycle.py` | port・identity・readiness・ownership・shutdown（GUI非依存） |
 | `app/desktop/paths.py` | 実行ファイル／リソース／app-data／`.env`／DBのpath契約 |
 | `app/desktop/views.py` | 管理画面とコンパクト表示の切り替え（メニュー・URL・ウィンドウサイズ。GUI非依存） |
+| `app/desktop/tools.py` | 「ツール」メニュー。HybridGaugeの設定確認・起動中判定・UAC経由の起動（GUI非依存） |
 | `CloudLLMLimitChecker.spec` | PyInstaller（onedir）のbuild定義 |
 
 `app/desktop/` はFastAPIアプリから一切importされません。`webview` のimportはウィンドウを開く関数の内部だけで行うため、GUI未導入の環境でもbackendとテストは動きます。
@@ -80,6 +88,30 @@ healthだけでは判定しません。ブラウザ用に `start_dashboard.bat` 
 - 位置は記憶しません。切り替え後のウィンドウがはみ出す場合だけ、切り替え前にいたモニターの作業領域に収まるよう動かします（モニターより大きい場合は縮めます）。
 - 表示中の画面をもう一度選んでも再読込しません（入力途中のフォームを消さないため）。一方、もう片方の画面へ切り替えるとページを読み込み直すので、保存していない入力は残らず、管理画面は「概要」から始まります。
 
+## ツール（HybridGauge）
+
+メニュー **「ツール」→「ハードウェア監視（HybridGauge）」** で、別アプリのHybridGaugeを開きます。
+
+場所は `.env` の `HYBRID_GAUGE_EXE` で指定します。`%LOCALAPPDATA%\Cloud-LLM-LimitChecker\.env` に1行追加し、アプリを開き直してください（exeの隣の `.env` は再ビルドで消えます）。
+
+```text
+HYBRID_GAUGE_EXE=C:\path\to\hybrid-gauge.exe
+```
+
+値は引用符で囲まずに書きます。空白を含むパスもそのままで構いません。二重引用符で囲むと `\n` や `\t` が制御文字に変換され、パスが壊れます。
+
+| 状態 | 動作 |
+|---|---|
+| 未設定・相対パス・`.exe` 以外・ファイルなし | 理由と設定方法をダイアログで表示。何も起動しない |
+| すでに起動中 | その旨を表示。新しく起動しない |
+| 起動中かどうかを確認できない | その旨を表示。起動しない |
+| 上記以外 | UACの確認画面を出し、「はい」なら起動。「いいえ」なら何もしない |
+
+- 起動中の判定は**プロセスのファイル名**で行います。設定したexeの名前に加えて `hybrid-gauge.exe` と `HybridGauge.exe` も見ます。管理者権限で動くプロセスのフルパスは、権限のないプロセスから確実には読めないためです。同じ名前の別プログラムが動いている場合も「起動中」として扱います。
+- HybridGauge自身には二重起動を防ぐ仕組みがありません。2つ同時に動くとファン制御が競合するため、判定に迷う場合は起動しない側に倒しています。防げるのはこのメニューからの起動だけで、HybridGaugeを直接もう1つ開いた場合は防げません。
+- 確認画面やダイアログが出ている間の2回目のクリックは無視します。
+- ファン制御はHybridGauge側の機能です。このアプリには持ち込まず、HybridGaugeとの通信もしません。UtilityDeckを閉じてもHybridGaugeは動き続けます。
+
 ## データベース
 
 自動migration・自動コピーは行いません。優先順位は次のとおりです。
@@ -129,12 +161,17 @@ packaged実行時のみ、launcherがworking directoryをbundle rootへ固定し
   - 外部リンクを既定ブラウザへ委譲する処理は**未実装**です。将来Dashboardに外部リンクを追加する場合は、委譲処理をセットで実装してください（下記「既知の制約」）。
 - devtoolsはrelease buildで無効（`debug=False`）。
 - JS API bridgeはMVPでは追加しません。
-- `shell=True` を使いません。サブプロセスも起動しません。
+- `shell=True` を使いません。Shellが別のプログラムを起動するのは、次の**1つの例外だけ**です。
+  - **対象は固定の1つのexe（HybridGauge）だけ**です。場所は `.env` またはプロセス環境変数の `HYBRID_GAUGE_EXE` からのみ決まり、ページ・API・メニューの引数からは変えられません。絶対パスの `.exe` だけを受け付け、引数は渡しません。
+  - **必ずUACを経由します。** `os.startfile` の `runas` で開くため、対象exeのマニフェストに関係なくWindowsの確認画面が出ます（UACを無効にしている環境を除く）。
+  - **UtilityDeck本体は管理者権限を要求しません。** 確認画面が出るのは、メニューからHybridGaugeを開いたときだけです。
+  - 起動処理は `app/desktop/tools.py` だけにあります。`app/desktop/` のほかのファイルに起動処理が増えるとテストが失敗します。
+  - ダイアログとログに `HYBRID_GAUGE_EXE` の値は出しません。
 - credential値の表示・保存・自動refreshは行いません。既存の `.env` / `gh auth` の扱いは変更していません。
 
 ## テスト方針
 
-GUIはCIで起動しません。port検証・identity判定・readiness・ownership・shutdown・path契約・stdio/ログ・エラー通知・ウィンドウ生成（fake webview）はすべて依存注入で検証しています（`tests/test_desktop_shell.py`）。pywebview自体の動作と、packaged実レイアウト（`_internal/` 配下でのstatic解決、起動から終了までの一連の流れ）はCIでは検証せず、ローカルの手動smokeで担保します。
+GUIはCIで起動しません。port検証・identity判定・readiness・ownership・shutdown・path契約・stdio/ログ・エラー通知・ウィンドウ生成（fake webview）・ツールの起動可否はすべて依存注入で検証しています（`tests/test_desktop_shell.py`、`tests/test_desktop_tools.py`）。実際のHybridGaugeとUACの確認画面は、テストでは起動しません。pywebview自体の動作と、packaged実レイアウト（`_internal/` 配下でのstatic解決、起動から終了までの一連の流れ）はCIでは検証せず、ローカルの手動smokeで担保します。
 
 ## 既知の制約（MVP対象外）
 

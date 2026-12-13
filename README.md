@@ -1,4 +1,6 @@
-# Cloud LLM Limit Checker
+# UtilityDeck
+
+旧表示名は「Cloud LLM Limit Checker」です。変えたのは表示名だけで、リポジトリ名・exe名・データの保存先は従来のままです。デスクトップ版の「ツール」メニューから開けるツールは [docs/desktop-shell.md](docs/desktop-shell.md) を参照してください。
 
 ChatGPT、Gemini、ClaudeのWeb版サブスクリプション利用制限とAPI利用状況を、ローカルPCまたは小規模サーバーで管理するMVPです。
 
