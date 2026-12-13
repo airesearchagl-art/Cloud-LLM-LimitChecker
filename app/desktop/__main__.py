@@ -39,6 +39,7 @@ from app.desktop.lifecycle import (
     resolve_port,
     shutdown_backend,
 )
+from app.desktop.views import ViewSwitcher
 
 WINDOW_TITLE = "Cloud LLM Limit Checker"
 WINDOW_WIDTH = 1280
@@ -123,12 +124,15 @@ def open_window(url: str, *, handle: ServerHandle | None, webview_module=None) -
     if webview_module is None:  # pragma: no cover - real GUI path
         import webview as webview_module  # type: ignore[no-redef]
 
+    views = ViewSwitcher(url)
     window = webview_module.create_window(
         WINDOW_TITLE,
         url,
         width=WINDOW_WIDTH,
         height=WINDOW_HEIGHT,
+        menu=views.menu(webview_module.menu),
     )
+    views.attach(window)
 
     stop_watchdog = threading.Event()
     if handle is not None:
