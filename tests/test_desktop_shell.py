@@ -12,7 +12,9 @@ import os
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,6 +23,7 @@ from app import main as app_main
 from app.desktop import __main__ as desktop_main
 from app.desktop import lifecycle
 from app.desktop import paths
+from app.desktop import views
 from app.desktop.lifecycle import (
     BIND_HOST,
     DEFAULT_PORT,
@@ -42,6 +45,7 @@ from app.desktop.lifecycle import (
     shutdown_backend,
     wait_until_ready,
 )
+from app.desktop.views import DesktopView, Rect, ViewSwitcher, fit_rect
 from app.main import app
 
 PORT = 8001
@@ -863,15 +867,72 @@ def test_fatal_error_is_reported_on_screen_without_leaking_values(tmp_path, monk
 # ---------------------------------------------------------------------------
 
 
+class FakeEvent:
+    """pywebview's `event += handler` protocol."""
+
+    def __init__(self) -> None:
+        self.handlers: list = []
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+    def fire(self) -> None:
+        for handler in self.handlers:
+            handler()
+
+
 class FakeWindow:
+    """Records geometry calls in order and fires the events the real one would."""
+
     def __init__(self) -> None:
         self.destroyed = 0
+        self.events = SimpleNamespace(maximized=FakeEvent(), restored=FakeEvent())
+        self.calls: list[tuple] = []
+        self.url = "http://127.0.0.1:8001/#overview"
+        self.width, self.height = 1280, 900
 
     def destroy(self) -> None:
         self.destroyed += 1
 
+    def get_current_url(self):
+        return self.url
+
+    def load_url(self, url) -> None:
+        self.calls.append(("load", url))
+        self.url = url
+
+    def resize(self, width, height) -> None:
+        self.calls.append(("resize", width, height))
+        self.width, self.height = width, height
+
+    def maximize(self) -> None:
+        self.calls.append(("maximize",))
+        self._normal_size = (self.width, self.height)
+        self.width, self.height = 3072, 1680
+        self.events.maximized.fire()
+
+    def restore(self) -> None:
+        self.calls.append(("restore",))
+        self.width, self.height = self._normal_size
+        self.events.restored.fire()
+
+
+class FakeMenuModule:
+    """Stands in for `webview.menu`."""
+
+    @staticmethod
+    def Menu(title, items):  # noqa: N802 - mirrors pywebview's class name
+        return SimpleNamespace(title=title, items=items)
+
+    @staticmethod
+    def MenuAction(title, function):  # noqa: N802 - mirrors pywebview's class name
+        return SimpleNamespace(title=title, function=function)
+
 
 class FakeWebview:
+    menu = FakeMenuModule
+
     def __init__(self, *, on_start=None) -> None:
         self.window = FakeWindow()
         self.created: list[tuple] = []
@@ -1015,3 +1076,164 @@ def test_main_does_not_stop_an_attached_backend(monkeypatch):
 
     assert desktop_main.main([]) == 0
     assert calls == [BackendOwnership.ATTACHED]
+
+
+# ---------------------------------------------------------------------------
+# Switching between the dashboard and the compact view
+# ---------------------------------------------------------------------------
+
+DASHBOARD = "http://127.0.0.1:8001/"
+COMPACT = "http://127.0.0.1:8001/compact"
+
+
+def make_switcher(url: str = DASHBOARD):
+    window = FakeWindow()
+    switcher = ViewSwitcher(url, resize=FakeWindow.resize)
+    switcher.attach(window)
+    return switcher, window
+
+
+def test_window_menu_offers_both_views_and_drives_the_window(monkeypatch):
+    monkeypatch.setattr(desktop_main, "ViewSwitcher", partial(ViewSwitcher, resize=FakeWindow.resize))
+    loaded: list[str] = []
+
+    def click_through():
+        [menu] = fake.created[0][2]["menu"]
+        actions = {action.title: action.function for action in menu.items}
+        assert list(actions) == ["管理画面", "コンパクト表示"]
+        for title in ("コンパクト表示", "管理画面"):
+            actions[title]()
+            loaded.append(fake.window.url)
+
+    fake = FakeWebview(on_start=click_through)
+    desktop_main.open_window(DASHBOARD, handle=None, webview_module=fake)
+
+    assert loaded == [COMPACT, DASHBOARD]
+    # The switch is a native menu precisely so that no JS bridge is needed.
+    assert "js_api" not in fake.created[0][2]
+
+
+def test_switching_to_compact_loads_it_at_a_compact_size():
+    switcher, window = make_switcher()
+
+    switcher.show(DesktopView.COMPACT)
+
+    assert window.calls == [
+        ("load", COMPACT),
+        ("resize", views.COMPACT_WIDTH, views.COMPACT_HEIGHT),
+    ]
+
+
+def test_each_view_gets_back_the_size_the_user_left_it_at():
+    switcher, window = make_switcher()
+    window.width, window.height = 1500, 1000
+    switcher.show(DesktopView.COMPACT)
+    window.width, window.height = 560, 700
+
+    switcher.show(DesktopView.DASHBOARD)
+    assert (window.url, window.width, window.height) == (DASHBOARD, 1500, 1000)
+
+    switcher.show(DesktopView.COMPACT)
+    assert (window.url, window.width, window.height) == (COMPACT, 560, 700)
+
+
+@pytest.mark.parametrize("current", [DASHBOARD, f"{DASHBOARD}#limits"])
+def test_choosing_the_view_already_on_screen_does_not_reload_it(current):
+    # A reload would discard a half-typed manual entry form.
+    switcher, window = make_switcher()
+    window.url = current
+
+    switcher.show(DesktopView.DASHBOARD)
+
+    assert window.calls == []
+
+
+@pytest.mark.parametrize("current", [f"{DASHBOARD}api/export/json", None])
+def test_choosing_the_current_view_recovers_a_page_that_navigated_away(current):
+    switcher, window = make_switcher()
+    window.url = current
+
+    switcher.show(DesktopView.DASHBOARD)
+
+    assert window.calls == [("load", DASHBOARD)]  # no size change: it is the same view
+
+
+def test_maximized_dashboard_is_restored_for_compact_and_maximized_on_return():
+    switcher, window = make_switcher()
+    window.maximize()
+    window.calls.clear()
+
+    switcher.show(DesktopView.COMPACT)
+    assert window.calls == [
+        ("load", COMPACT),
+        ("restore",),  # before any resize: a maximized window cannot be sized
+        ("resize", views.COMPACT_WIDTH, views.COMPACT_HEIGHT),
+    ]
+
+    window.calls.clear()
+    switcher.show(DesktopView.DASHBOARD)
+    assert window.calls == [("load", DASHBOARD), ("resize", 1280, 900), ("maximize",)]
+
+
+def test_a_failed_load_leaves_the_current_view_unchanged():
+    switcher, window = make_switcher()
+    working_load = window.load_url
+
+    def refuse(url):
+        raise RuntimeError("window is closing")
+
+    window.load_url = refuse
+    with pytest.raises(RuntimeError):
+        switcher.show(DesktopView.COMPACT)
+    assert window.calls == []
+
+    window.load_url = working_load
+    switcher.show(DesktopView.COMPACT)  # still treated as a switch, and not deadlocked
+    assert window.calls[0] == ("load", COMPACT)
+    assert ("resize", views.COMPACT_WIDTH, views.COMPACT_HEIGHT) in window.calls
+
+
+def test_menu_click_before_the_window_is_attached_is_ignored():
+    ViewSwitcher(DASHBOARD).show(DesktopView.COMPACT)
+
+
+def test_view_urls_stay_on_the_verified_origin_and_are_really_served():
+    switcher, window = make_switcher("http://127.0.0.1:9123/")
+    for view in (DesktopView.COMPACT, DesktopView.DASHBOARD):
+        switcher.show(view)
+    assert [call[1] for call in window.calls if call[0] == "load"] == [
+        "http://127.0.0.1:9123/compact",
+        "http://127.0.0.1:9123/",
+    ]
+
+    client = TestClient(app)
+    for path in views.VIEW_PATHS.values():
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/html")
+
+
+def test_the_browser_pages_know_nothing_about_the_desktop_switch():
+    # Both pages are shared with the browser version, so the switch must not
+    # leak into them.
+    for name in ("index.html", "app.js", "compact.html", "compact.js"):
+        assert "pywebview" not in (app_main.STATIC_DIR / name).read_text(encoding="utf-8")
+
+
+WORK_AREA = Rect(0, 0, 1920, 1040)
+
+
+@pytest.mark.parametrize(
+    ("window", "work_area", "expected"),
+    [
+        pytest.param(Rect(100, 50, 1380, 950), WORK_AREA, Rect(100, 50, 1380, 950), id="already-inside"),
+        pytest.param(Rect(1440, 220, 2720, 1120), WORK_AREA, Rect(640, 140, 1920, 1040), id="bottom-right"),
+        pytest.param(Rect(-200, -30, 1080, 870), WORK_AREA, Rect(0, 0, 1280, 900), id="top-left"),
+        pytest.param(Rect(10, 10, 1290, 910), Rect(0, 0, 1200, 700), Rect(0, 0, 1200, 700), id="larger-than-monitor"),
+        pytest.param(
+            Rect(-300, 100, 980, 1000), Rect(-1920, 0, 0, 1040), Rect(-1280, 100, 0, 1000), id="monitor-to-the-left"
+        ),
+    ],
+)
+def test_resized_window_is_kept_inside_the_work_area(window, work_area, expected):
+    assert fit_rect(window, work_area) == expected

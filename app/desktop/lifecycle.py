@@ -86,7 +86,7 @@ def base_url(port: int) -> str:
 
 
 def dashboard_url(port: int) -> str:
-    """The only URL the window is ever pointed at."""
+    """The page the window opens on, and the base `views` derives its URLs from."""
     return f"{base_url(port)}/"
 
 

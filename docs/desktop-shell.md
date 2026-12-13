@@ -9,6 +9,7 @@
 | `app/desktop/__main__.py` | エントリポイント。環境準備 → backend確保 → ウィンドウ表示 → 後始末 |
 | `app/desktop/lifecycle.py` | port・identity・readiness・ownership・shutdown（GUI非依存） |
 | `app/desktop/paths.py` | 実行ファイル／リソース／app-data／`.env`／DBのpath契約 |
+| `app/desktop/views.py` | 管理画面とコンパクト表示の切り替え（メニュー・URL・ウィンドウサイズ。GUI非依存） |
 | `CloudLLMLimitChecker.spec` | PyInstaller（onedir）のbuild定義 |
 
 `app/desktop/` はFastAPIアプリから一切importされません。`webview` のimportはウィンドウを開く関数の内部だけで行うため、GUI未導入の環境でもbackendとテストは動きます。
@@ -69,6 +70,16 @@ healthだけでは判定しません。ブラウザ用に `start_dashboard.bat` 
 - 終了は `should_exit` による協調停止で、既存lifespan（scheduler停止・診断shutdown）がそのまま走ります。joinは上限付きで、停止しきらない場合は警告を出します。
 - ウィンドウ表示中にbackend threadが死んだ場合は、watchdog（OWNED時のみ）がウィンドウを閉じます。ユーザーのクローズと同時に発生した場合は、破棄済みウィンドウに触れないよう停止フラグを再確認してから処理します。
 
+## 画面の切り替え（管理画面 ⇔ コンパクト表示）
+
+ウィンドウ上部のメニュー **「表示」→「管理画面」／「コンパクト表示」** で切り替えます。メニューはどちらの画面でも同じ場所に出るため、コンパクト表示から戻る入口も兼ねます。起動直後は常に管理画面です。
+
+- 入口を画面上のボタンではなくネイティブメニューにしたのは、`static/` がブラウザ版と共用であること、ページ内のボタンにはJS API bridge（下記「security境界」で不採用）が必要になることが理由です。`static/` は変更していないため、ブラウザ版（`start_dashboard.bat`）の表示と動作は変わりません。
+- コンパクト表示は初回 480×820（カード1列）で開きます。以後は、それぞれの画面で最後に使っていたサイズへ戻します。記憶するのは起動中だけで、保存はしません。
+- 管理画面を最大化していた場合は、解除してからコンパクトサイズにし、管理画面へ戻すと再び最大化します。
+- 位置は記憶しません。切り替え後のウィンドウがはみ出す場合だけ、切り替え前にいたモニターの作業領域に収まるよう動かします（モニターより大きい場合は縮めます）。
+- 表示中の画面をもう一度選んでも再読込しません（入力途中のフォームを消さないため）。一方、もう片方の画面へ切り替えるとページを読み込み直すので、保存していない入力は残らず、管理画面は「概要」から始まります。
+
 ## データベース
 
 自動migration・自動コピーは行いません。優先順位は次のとおりです。
@@ -112,7 +123,7 @@ packaged実行時のみ、launcherがworking directoryをbundle rootへ固定し
 ## security境界
 
 - bindは `127.0.0.1` のみ。
-- ウィンドウの初期URLは検証済みのloopback URLだけです。
+- ウィンドウの初期URLは検証済みのloopback URLだけです。メニューでの切り替え先も、そのURLから作る固定の2つ（`/` と `/compact`）だけです。
 - 任意のリモートページをWebView内に表示する機能は追加していません。pywebviewにはnavigation制限の公式APIが無いため、URL生成をShell側に閉じることで担保しています。
   - 現行Dashboard（`static/index.html` / `app.js` / `compact.html` / `compact.js`）を確認したところ、外部URLへ遷移する経路（`<a href>`、`window.open`、`location` への外部URL代入、`form action`）は**存在しません**。
   - 外部リンクを既定ブラウザへ委譲する処理は**未実装**です。将来Dashboardに外部リンクを追加する場合は、委譲処理をセットで実装してください（下記「既知の制約」）。
@@ -132,4 +143,5 @@ GUIはCIで起動しません。port検証・identity判定・readiness・owners
 - UI再設計なし（既存Dashboardをそのまま表示）
 - 外部リンクを既定ブラウザへ委譲する処理は未実装（現行Dashboardに外部リンクが無いため、追加時に対応が必要）
 - **Basic Auth有効時（`ENABLE_BASIC_AUTH=true`）はDesktopから利用できません。** health / identity は免除されるためreadinessは成功しますが、Dashboard本体は401を返し、ネイティブウィンドウには資格情報を入力する手段がありません。この場合はウィンドウを開かず、理由を表示して終了します。ブラウザから利用するか、Desktop利用時のみ無効化してください。
-- JSONエクスポートボタン（`app.js` の `/api/export/json` への遷移）は、`Content-Disposition` が付かないためWebView内に生JSONを表示します。戻る操作が無いウィンドウでは復帰できません（CSVはattachment指定があるため影響なし）。Dashboard UIとエクスポート仕様は本MVPの変更対象外のため、既知の制約として記載します。
+- JSONエクスポートボタン（`app.js` の `/api/export/json` への遷移）は、`Content-Disposition` が付かないためWebView内に生JSONを表示します。戻るボタンはありませんが、メニューの「表示」→「管理画面」で復帰できます（CSVはattachment指定があるため影響なし）。Dashboard UIとエクスポート仕様は本MVPの変更対象外のため、既知の制約として記載します。
+- コンパクト表示の「レイアウト編集」の結果は、Desktopではアプリを閉じると初期配置に戻ります（画面の切り替えでは残ります）。保存先がlocalStorageで、pywebviewの既定のprivate modeでは終了時に破棄されるためです。ブラウザ版では従来どおり保存されます。
