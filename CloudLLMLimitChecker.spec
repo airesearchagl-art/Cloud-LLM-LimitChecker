@@ -83,4 +83,9 @@ coll = COLLECT(
 
 if sys.platform == "win32":
     output = Path(coll.name)
-    create_shortcut(output / "UtilityDeck.lnk", output / "CloudLLMLimitChecker.exe", APP_USER_MODEL_ID)
+    create_shortcut(
+        output / "UtilityDeck.lnk",
+        output / "CloudLLMLimitChecker.exe",
+        APP_USER_MODEL_ID,
+        output / coll.contents_directory / "assets" / "utilitydeck.ico",
+    )
