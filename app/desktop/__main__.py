@@ -39,15 +39,21 @@ from app.desktop.lifecycle import (
     resolve_port,
     shutdown_backend,
 )
+from app.desktop.tools import HybridGaugeLauncher, Notice
 from app.desktop.views import ViewSwitcher
 
-WINDOW_TITLE = "Cloud LLM Limit Checker"
+#: Display name only. The identity endpoint, the app-data folder, and the
+#: executable keep the original name: renaming those would orphan a running
+#: backend, the user's data, and existing shortcuts.
+WINDOW_TITLE = "UtilityDeck"
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 900
 BACKEND_WATCHDOG_INTERVAL_SECONDS = 1.0
 
-#: Win32 MessageBox flags: OK button, error icon, foreground.
+#: Win32 MessageBox flags: OK button, icon, foreground.
 _MB_ICONERROR = 0x10
+_MB_ICONWARNING = 0x30
+_MB_ICONINFORMATION = 0x40
 _MB_SETFOREGROUND = 0x10000
 
 
@@ -93,7 +99,21 @@ def ensure_std_streams(*, log_path: Path | None = None, opener=_open_log_stream)
     return target
 
 
-def report_fatal_error(message: str, *, log_path: Path | None = None, message_box=None) -> None:
+def _native_message_box(owner, text: str, title: str, flags: int) -> None:  # pragma: no cover - real Win32 dialog
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    ctypes.windll.user32.MessageBoxW(owner, text, title, flags)
+
+
+def show_tool_notice(notice: Notice, *, message_box=_native_message_box) -> None:
+    """Tell the user something about a tool; the window stays usable behind it."""
+    icon = _MB_ICONWARNING if notice.is_problem else _MB_ICONINFORMATION
+    message_box(None, notice.text, WINDOW_TITLE, icon | _MB_SETFOREGROUND)
+
+
+def report_fatal_error(message: str, *, log_path: Path | None = None, message_box=_native_message_box) -> None:
     """Make a startup failure visible even when there is no console.
 
     The message is the adapter's own generic text -- never an environment
@@ -106,12 +126,6 @@ def report_fatal_error(message: str, *, log_path: Path | None = None, message_bo
         detail = f"{message}\n\nDetails: {log_path}"
     else:
         detail = message
-    if message_box is None:  # pragma: no cover - real Win32 dialog
-        if sys.platform != "win32":
-            return
-        import ctypes
-
-        message_box = ctypes.windll.user32.MessageBoxW  # type: ignore[attr-defined]
     message_box(None, detail, WINDOW_TITLE, _MB_ICONERROR | _MB_SETFOREGROUND)
 
 
@@ -125,12 +139,13 @@ def open_window(url: str, *, handle: ServerHandle | None, webview_module=None) -
         import webview as webview_module  # type: ignore[no-redef]
 
     views = ViewSwitcher(url)
+    tools = HybridGaugeLauncher(notify=show_tool_notice)
     window = webview_module.create_window(
         WINDOW_TITLE,
         url,
         width=WINDOW_WIDTH,
         height=WINDOW_HEIGHT,
-        menu=views.menu(webview_module.menu),
+        menu=[*views.menu(webview_module.menu), *tools.menu(webview_module.menu)],
     )
     views.attach(window)
 

@@ -1098,8 +1098,9 @@ def test_window_menu_offers_both_views_and_drives_the_window(monkeypatch):
     loaded: list[str] = []
 
     def click_through():
-        [menu] = fake.created[0][2]["menu"]
-        actions = {action.title: action.function for action in menu.items}
+        view_menu, tools_menu = fake.created[0][2]["menu"]
+        assert (view_menu.title, tools_menu.title) == ("表示", "ツール")
+        actions = {action.title: action.function for action in view_menu.items}
         assert list(actions) == ["管理画面", "コンパクト表示"]
         for title in ("コンパクト表示", "管理画面"):
             actions[title]()
