@@ -887,7 +887,7 @@ class FakeWindow:
 
     def __init__(self) -> None:
         self.destroyed = 0
-        self.events = SimpleNamespace(maximized=FakeEvent(), restored=FakeEvent())
+        self.events = SimpleNamespace(maximized=FakeEvent(), restored=FakeEvent(), closed=FakeEvent())
         self.calls: list[tuple] = []
         self.url = "http://127.0.0.1:8001/#overview"
         self.width, self.height = 1280, 900
