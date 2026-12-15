@@ -39,7 +39,7 @@ from app.desktop.lifecycle import (
     resolve_port,
     shutdown_backend,
 )
-from app.desktop.tools import HybridGaugeLauncher, Notice
+from app.desktop.tools import SEPARATE_WINDOW_QUESTION, HybridGaugeLauncher, Notice
 from app.desktop.views import ViewSwitcher
 
 #: Display name only. The identity endpoint, the app-data folder, and the
@@ -50,11 +50,14 @@ WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 900
 BACKEND_WATCHDOG_INTERVAL_SECONDS = 1.0
 
-#: Win32 MessageBox flags: OK button, icon, foreground.
+#: Win32 MessageBox flags: buttons, icon, foreground; and the answer "No".
+_MB_YESNO = 0x4
+_MB_ICONQUESTION = 0x20
 _MB_ICONERROR = 0x10
 _MB_ICONWARNING = 0x30
 _MB_ICONINFORMATION = 0x40
 _MB_SETFOREGROUND = 0x10000
+_IDNO = 7
 
 
 #: One launch's worth of output is tiny; this only stops an install that
@@ -99,18 +102,29 @@ def ensure_std_streams(*, log_path: Path | None = None, opener=_open_log_stream)
     return target
 
 
-def _native_message_box(owner, text: str, title: str, flags: int) -> None:  # pragma: no cover - real Win32 dialog
+def _native_message_box(owner, text: str, title: str, flags: int) -> int:  # pragma: no cover - real Win32 dialog
+    """The button pressed, or 0 if no dialog could be shown."""
     if sys.platform != "win32":
-        return
+        return 0
     import ctypes
 
-    ctypes.windll.user32.MessageBoxW(owner, text, title, flags)
+    return ctypes.windll.user32.MessageBoxW(owner, text, title, flags)
 
 
 def show_tool_notice(notice: Notice, *, message_box=_native_message_box) -> None:
     """Tell the user something about a tool; the window stays usable behind it."""
     icon = _MB_ICONWARNING if notice.is_problem else _MB_ICONINFORMATION
     message_box(None, notice.text, WINDOW_TITLE, icon | _MB_SETFOREGROUND)
+
+
+def ask_separate_window(*, message_box=_native_message_box) -> bool:
+    """True unless the user chose to open HybridGauge in place of this window.
+
+    Only an explicit "いいえ" hides this window; a dialog that failed to show
+    falls back to the separate window HybridGauge has always had.
+    """
+    flags = _MB_YESNO | _MB_ICONQUESTION | _MB_SETFOREGROUND
+    return message_box(None, SEPARATE_WINDOW_QUESTION, WINDOW_TITLE, flags) != _IDNO
 
 
 def report_fatal_error(message: str, *, log_path: Path | None = None, message_box=_native_message_box) -> None:
@@ -139,7 +153,7 @@ def open_window(url: str, *, handle: ServerHandle | None, webview_module=None) -
         import webview as webview_module  # type: ignore[no-redef]
 
     views = ViewSwitcher(url)
-    tools = HybridGaugeLauncher(notify=show_tool_notice)
+    tools = HybridGaugeLauncher(notify=show_tool_notice, ask_separate_window=ask_separate_window)
     window = webview_module.create_window(
         WINDOW_TITLE,
         url,
@@ -148,6 +162,7 @@ def open_window(url: str, *, handle: ServerHandle | None, webview_module=None) -
         menu=[*views.menu(webview_module.menu), *tools.menu(webview_module.menu)],
     )
     views.attach(window)
+    tools.attach(window)
     taskbar.attach(window, WINDOW_TITLE)
 
     stop_watchdog = threading.Event()

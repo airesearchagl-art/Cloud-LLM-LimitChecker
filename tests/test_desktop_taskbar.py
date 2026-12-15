@@ -214,7 +214,7 @@ def test_refused_window_details_do_not_stop_the_app(capsys):
 def test_the_real_window_is_attached_under_the_app_name(monkeypatch):
     attached: list[tuple] = []
     monkeypatch.setattr(desktop_main.taskbar, "attach", lambda window, name: attached.append((window, name)))
-    events = SimpleNamespace(maximized=FakeEvent(), restored=FakeEvent())
+    events = SimpleNamespace(maximized=FakeEvent(), restored=FakeEvent(), closed=FakeEvent())
     window = SimpleNamespace(events=events)
     webview = SimpleNamespace(
         menu=SimpleNamespace(Menu=lambda *args: args, MenuAction=lambda *args: args),
