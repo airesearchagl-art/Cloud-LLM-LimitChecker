@@ -229,6 +229,8 @@ Claude Codeの5時間枠・7日枠rate limit(CLI自動取得およびClaude Desk
 
 Claude Duet クレジット(今週の使用額と有効期限)は公式の取得手段がないため、確認した値を手で入力して表示します(自動取得・推測はしません)。5時間枠・7日枠とは別に保存します。詳細は [docs/claude-duet-credit-manual.md](docs/claude-duet-credit-manual.md) を参照してください。
 
+CodexとClaude Codeの5時間枠・週の枠の使用率は、10分ごとにDB（`usage_snapshots`）へ履歴として保存し、90日分残します。新しく観測された値だけを保存し、APIキーや外部サービスは使いません。詳細は [docs/usage-snapshots.md](docs/usage-snapshots.md) を参照してください。
+
 ### Collector normalized records and save policy
 
 OpenAI / Gemini / Claude Collectorの戻り値は共通の `CollectorNormalizedRecord` 形式に揃えます。

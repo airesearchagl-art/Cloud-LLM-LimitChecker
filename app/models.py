@@ -166,3 +166,21 @@ class GitHubRateSample(Base):
     # derived separately, at query/report time, from this sample's
     # collected_at compared against each session's started_at/ended_at.
     trigger_session_id: Mapped[int | None] = mapped_column(ForeignKey("github_diagnostic_sessions.id"), nullable=True)
+
+
+class UsageSnapshot(Base):
+    """One observed rate-limit percentage, copied from the Codex or Claude
+    Code cache by `app.usage_snapshots`. All times are UTC. A source, window
+    and observation time identify a row: the same observation is never
+    stored twice."""
+
+    __tablename__ = "usage_snapshots"
+    __table_args__ = (UniqueConstraint("source", "window_name", "observed_at", name="uq_usage_snapshot_observation"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    window_name: Mapped[str] = mapped_column(String(40), nullable=False)
+    used_percentage: Mapped[float] = mapped_column(Float, nullable=False)
+    resets_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

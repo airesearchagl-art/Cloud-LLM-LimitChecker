@@ -31,6 +31,7 @@ from app.codex_rate_limits_state import (
     CodexRateLimitsRefreshInProgressError,
 )
 from app.codex_rate_limits_scheduler import CodexRateLimitsScheduler
+from app.usage_snapshots import UsageSnapshotRecorder, list_snapshots
 from app.collectors.importer import (
     CollectorImportError,
     ImportOutcome,
@@ -192,12 +193,18 @@ async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
     # This never starts the diagnostics sampler itself (it only starts in
     # response to a new POST .../start call after a restart).
     diagnostics_controller = app_instance.state.github_graphql_diagnostics_controller
+    # Copies the Codex / Claude Code cache values into `usage_snapshots` on a
+    # fixed interval (see app.usage_snapshots). Same start/stop contract as
+    # the Codex scheduler above.
+    snapshot_recorder = app_instance.state.usage_snapshot_recorder
     try:
         scheduler.start()
+        snapshot_recorder.start()
         await diagnostics_controller.reconcile_on_startup()
         yield
     finally:
         await scheduler.stop()
+        await snapshot_recorder.stop()
         await diagnostics_controller.shutdown()
 
 
@@ -238,6 +245,11 @@ app.state.codex_rate_limits_scheduler = CodexRateLimitsScheduler(
     controller=app.state.codex_rate_limits_controller,
     fetch=fetch_codex_rate_limits,
 )
+
+# Process-local only (see app.usage_snapshots): reads the two local cache
+# files and writes this app's own DB; never runs Codex or Claude Code itself.
+# Settings are read once here, but it is only started inside `lifespan`.
+app.state.usage_snapshot_recorder = UsageSnapshotRecorder()
 
 
 def _current_utc_time() -> datetime:
@@ -501,6 +513,25 @@ def finish_collector_import(
         )
     response = schemas.CollectorRunRead.model_validate(finished)
     return response.model_copy(update={"outcomes": _outcomes_to_schema(result.outcomes)})
+
+
+@app.get("/api/usage-snapshots")
+def usage_snapshots(
+    source: str | None = None,
+    window: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read-only: the stored Codex / Claude Code history, newest first, and
+    the recorder's own status. Never triggers a recording."""
+    effective_limit = crud.clamp_limit(limit)
+    return {
+        "items": list_snapshots(db, source=source, window_name=window, limit=effective_limit, offset=offset),
+        "limit": effective_limit,
+        "offset": max(0, offset),
+        "recorder": app.state.usage_snapshot_recorder.status(),
+    }
 
 
 @app.get("/api/collector-runs", response_model=list[schemas.CollectorRunRead])
