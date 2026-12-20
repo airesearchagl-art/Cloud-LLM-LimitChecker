@@ -1,10 +1,26 @@
+import atexit
+import os
+import shutil
+import tempfile
 from contextlib import contextmanager
+from pathlib import Path
 
-import pytest
+# Before anything imports `app.database`, whose engine is built from
+# APP_DB_URL at import time: every `TestClient(app)` lifespan runs
+# `create_all` and the seed on that engine, so without this a local run
+# would open, and could change, the developer's real `limit_checker.db`
+# (a new table, for one). Set unconditionally, so a developer's own
+# APP_DB_URL can never send the suite to their real database either.
+_TEST_DB_DIR = Path(tempfile.mkdtemp(prefix="limit-checker-tests-"))
+os.environ["APP_DB_URL"] = f"sqlite:///{(_TEST_DB_DIR / 'test.db').as_posix()}"
+atexit.register(shutil.rmtree, _TEST_DB_DIR, ignore_errors=True)
 
-from app.codex_rate_limits_scheduler import CodexRateLimitsScheduler
-from app.codex_rate_limits_state import CodexRateLimitsController
-from app.main import app
+import pytest  # noqa: E402
+
+from app.codex_rate_limits_scheduler import CodexRateLimitsScheduler  # noqa: E402
+from app.codex_rate_limits_state import CodexRateLimitsController  # noqa: E402
+from app.main import app  # noqa: E402
+from app.usage_snapshots import UsageSnapshotRecorder  # noqa: E402
 
 
 def _forbidden_fetch(**kwargs):
@@ -62,3 +78,25 @@ def _safe_codex_rate_limits_scheduler(tmp_path):
     """
     with safe_codex_rate_limits_scheduler(tmp_path):
         yield
+
+
+def _forbidden_session():
+    raise AssertionError("the usage snapshot recorder must never reach the real database during the test suite")
+
+
+@pytest.fixture(autouse=True)
+def _safe_usage_snapshot_recorder(tmp_path):
+    """Same safety net for `app.state.usage_snapshot_recorder`, which also
+    starts with every `TestClient(app)` lifespan: a fresh recorder that keeps
+    the real default settings, reads only `tmp_path` caches, and has no way
+    to open the real database. The original is restored afterwards."""
+    original = app.state.usage_snapshot_recorder
+    app.state.usage_snapshot_recorder = UsageSnapshotRecorder(
+        session_factory=_forbidden_session,
+        codex_path=tmp_path / "usage-snapshot-safety-net-codex.json",
+        claude_path=tmp_path / "usage-snapshot-safety-net-claude.json",
+    )
+    try:
+        yield app.state.usage_snapshot_recorder
+    finally:
+        app.state.usage_snapshot_recorder = original
