@@ -510,6 +510,19 @@ def test_identity_endpoint_is_usable_for_preflight_under_basic_auth(monkeypatch)
         assert client.get("/api/limits").status_code == 401
 
 
+def test_malformed_host_header_does_not_bypass_basic_auth(monkeypatch):
+    # The middleware exempts two paths by comparing `request.url.path`. Starlette
+    # before 1.0.1 built that URL from the raw Host header, so a Host such as
+    # "localhost/api/health?" made any request look exempt (CVE-2026-48710).
+    monkeypatch.setenv("ENABLE_BASIC_AUTH", "true")
+    monkeypatch.setenv("BASIC_AUTH_USERNAME", "user")
+    monkeypatch.setenv("BASIC_AUTH_PASSWORD", "pass")
+
+    with TestClient(app) as client:
+        for host in ("localhost/api/health?", "localhost/api/health#"):
+            assert client.get("/api/limits", headers={"Host": host}).status_code == 401
+
+
 def test_identity_endpoint_exposes_nothing_beyond_the_contract(monkeypatch):
     monkeypatch.setenv("ENABLE_BASIC_AUTH", "false")
     with TestClient(app) as client:
