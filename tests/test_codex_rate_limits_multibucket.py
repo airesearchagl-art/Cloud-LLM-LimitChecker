@@ -863,9 +863,16 @@ def cache_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Pa
 def client(cache_paths: dict[str, Path], monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ENABLE_BASIC_AUTH", "false")
     monkeypatch.setattr("app.main._current_utc_time", lambda: NOW)
-    monkeypatch.setattr(app.state, "codex_rate_limits_controller", CodexRateLimitsController())
-    with TestClient(app) as test_client:
-        yield test_client
+    # Saved and restored by hand, as in tests/conftest.py: since pytest 9.2,
+    # `monkeypatch.setattr` on an `app.state` attribute deletes it on undo
+    # instead of putting the original back.
+    original_controller = app.state.codex_rate_limits_controller
+    app.state.codex_rate_limits_controller = CodexRateLimitsController()
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.state.codex_rate_limits_controller = original_controller
 
 
 def codex_auto_allowances(payload: dict) -> list[dict]:
